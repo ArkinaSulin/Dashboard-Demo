@@ -1,5 +1,7 @@
 # Project Timeline
 
+**Live demo:** <https://arkinasulin.github.io/Dashboard-Demo/>
+
 A static, single-page project timeline built from an Excel workbook. It reads the
 `Solutions` and `EPIC n Milestone` sheets and renders:
 
