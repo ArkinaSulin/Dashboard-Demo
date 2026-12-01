@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Project Timeline</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div class="brand-text">
+          <h1>Project Timeline</h1>
+          <p class="subtitle" id="rangeLabel">Loading…</p>
+        </div>
+      </div>
+      <div class="controls">
+        <span class="badge badge-demo" id="demoBadge" hidden>Demo data — illustrative figures</span>
+        <div class="zoom" role="group" aria-label="Zoom">
+          <button type="button" id="zoomOut" class="icon-btn" title="Zoom out" aria-label="Zoom out">−</button>
+          <button type="button" id="zoomFit" class="pill-btn">Fit</button>
+          <button type="button" id="zoomIn" class="icon-btn" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="toggleMilestones" checked> Milestones</label>
+        <button type="button" id="expandAll" class="pill-btn">Expand all</button>
+        <button type="button" id="collapseAll" class="pill-btn">Collapse all</button>
+        <button type="button" id="printBtn" class="pill-btn">Print</button>
+      </div>
+    </header>
+
+    <div class="subbar">
+      <div class="filters" id="solutionFilters" aria-label="Solutions"></div>
+      <div class="legend" aria-label="Legend">
+        <span><i class="swatch swatch-official"></i>Planned window</span>
+        <span><i class="swatch swatch-overrun"></i>Pushed by EPIC</span>
+        <span><i class="swatch swatch-progress"></i>Progress</span>
+        <span><i class="swatch swatch-milestone"></i>Milestone</span>
+        <span><i class="swatch swatch-late"></i>Late / past target</span>
+        <span><i class="swatch swatch-today"></i>Today</span>
+      </div>
+    </div>
+
+    <div class="timeline-scroll" id="scroll" tabindex="0" aria-label="Project timeline">
+      <div class="timeline" id="timeline">
+        <div class="head" id="head"></div>
+        <div class="body" id="body"></div>
+      </div>
+    </div>
+
+    <footer class="footer">
+      <span id="dataSource"></span>
+      <span id="warnings"></span>
+    </footer>
+  </div>
+
+  <aside class="detail" id="detail" aria-live="polite" aria-label="Details" aria-hidden="true">
+    <button type="button" class="detail-close" id="detailClose" aria-label="Close details">×</button>
+    <div id="detailContent"></div>
+  </aside>
+  <div class="backdrop" id="backdrop" hidden></div>
+
+  <div class="loading" id="loading">
+    <div class="spinner" aria-hidden="true"></div>
+    <p>Loading workbook…</p>
+  </div>
+
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

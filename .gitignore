@@ -1,0 +1,15 @@
+# Real workbook — never publish
+/data.xlsx
+/private/
+
+# Office / LibreOffice lock files
+.~lock.*
+~$*
+
+# Python
+__pycache__/
+*.pyc
+
+# OS
+.DS_Store
+Thumbs.db
