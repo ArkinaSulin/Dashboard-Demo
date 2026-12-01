@@ -19,6 +19,8 @@
     sprintDays: 14,
     minPxPerDay: 1.8,
     maxPxPerDay: 26,
+    // Slips longer than this turn red instead of yellow.
+    alarmDays: 30,
     // Illustrative numbers for the public demo only.
     demoMeta: {
       'E2E': { features: 12, progress: 68 },
@@ -26,7 +28,6 @@
       'BMA RAPTOR': { features: 18, progress: 41 },
       'Windows DT': { features: 14, progress: 73 },
     },
-    hues: [217, 174, 38, 262, 340, 190],
   };
 
   const MS_DAY = 86400000;
@@ -148,10 +149,6 @@
     return `${fmtShort(start)} – ${fmtShort(end)}`;
   }
 
-  function daysBetween(a, b) {
-    return Math.round((b.getTime() - a.getTime()) / MS_DAY);
-  }
-
   // ---------------------------------------------------------------------------
   // PI / sprint maths
   // ---------------------------------------------------------------------------
@@ -216,6 +213,22 @@
     return clamp(Math.round(((todayUTC() - solution.spanStart.getTime()) / total) * 100), 0, 100);
   }
 
+  const pluralDays = (days) => `${days} day${days === 1 ? '' : 's'}`;
+
+  // Milestone state comes from its completion/forecast against its target.
+  // With no completion, a passed target is overdue; a future target is upcoming.
+  function milestoneState(item) {
+    if (item.invalid) return 'invalid';
+    if (item.forecast && item.target) {
+      if (item.forecast < item.target) return 'early';
+      if (item.forecast > item.target) return 'late';
+      return 'done';
+    }
+    if (item.target) return item.target.getTime() < todayUTC() ? 'late' : 'upcoming';
+    if (item.forecast) return 'done';
+    return 'none';
+  }
+
   function parseWorkbook(workbook) {
     const solutionsSheet = workbook.Sheets['Solutions'];
     const epicsSheet = workbook.Sheets['EPIC n Milestone'];
@@ -240,7 +253,6 @@
         epics: [],
         milestones: [],
         warnings: [],
-        hue: 0,
         isSolution: true,
       });
     }
@@ -274,17 +286,19 @@
       };
       validateItem(item);
       if (item.isMilestone) {
-        item.date = item.target || item.start;
+        // Milestones are placed by target date; a completion/forecast wins.
+        item.date = item.forecast || item.target;
+        item.state = milestoneState(item);
         solution.milestones.push(item);
       } else {
+        item.deltaDays = item.forecast && item.target
+          ? Math.round((item.forecast.getTime() - item.target.getTime()) / MS_DAY)
+          : null;
         solution.epics.push(item);
       }
     }
 
     const solutions = [...byName.values()];
-    solutions.forEach((solution, index) => {
-      solution.hue = CONFIG.hues[index % CONFIG.hues.length];
-    });
 
     for (const solution of solutions) {
       solution.officialInvalid = Boolean(
@@ -298,6 +312,7 @@
       const ends = [];
       if (solution.officialStart) starts.push(solution.officialStart.getTime());
       if (solution.officialEnd && !solution.officialInvalid) ends.push(solution.officialEnd.getTime());
+      if (solution.forecast) ends.push(solution.forecast.getTime());
       for (const epic of solution.epics) {
         if (epic.invalid) continue;
         if (epic.start) starts.push(epic.start.getTime());
@@ -312,6 +327,30 @@
 
       solution.spanStart = starts.length ? new Date(Math.min(...starts)) : null;
       solution.spanEnd = ends.length ? new Date(Math.max(...ends)) : null;
+
+      // Last work date across EPICs and milestones: forecast/completion wins,
+      // otherwise the target. This drives the green/yellow tail.
+      const workEnds = [];
+      for (const epic of solution.epics) {
+        if (epic.invalid) continue;
+        const dates = [];
+        if (epic.target) dates.push(epic.target.getTime());
+        if (epic.forecast) dates.push(epic.forecast.getTime());
+        if (dates.length) workEnds.push(Math.max(...dates));
+      }
+      for (const milestone of solution.milestones) {
+        if (milestone.invalid || !milestone.date) continue;
+        workEnds.push(milestone.date.getTime());
+      }
+      solution.workEnd = workEnds.length ? new Date(Math.max(...workEnds)) : null;
+      const finishMs = Math.max(
+        solution.workEnd ? solution.workEnd.getTime() : -Infinity,
+        solution.forecast ? solution.forecast.getTime() : -Infinity,
+      );
+      solution.finish = Number.isFinite(finishMs) ? new Date(finishMs) : null;
+      solution.deltaDays = solution.finish && solution.officialEnd && !solution.officialInvalid
+        ? Math.round((solution.finish.getTime() - solution.officialEnd.getTime()) / MS_DAY)
+        : null;
 
       for (const epic of solution.epics) {
         if (!epic.start && epic.target && !epic.invalid) {
@@ -486,15 +525,30 @@
     if (item === solution && solution.officialInvalid) {
       return { key: 'invalid', label: 'Invalid official dates' };
     }
+
+    if (item.isMilestone) {
+      const states = {
+        done: { key: 'done', label: 'Completed' },
+        early: { key: 'ahead', label: 'Finished early' },
+        late: { key: 'critical', label: 'Behind schedule' },
+        upcoming: { key: 'upcoming', label: 'Not yet due' },
+        none: { key: 'none', label: 'No target date' },
+      };
+      return states[item.state] || states.none;
+    }
+
+    const delta = item === solution ? solution.deltaDays : item.deltaDays;
+    if (delta != null) {
+      if (delta < 0) return { key: 'ahead', label: `Ahead by ${pluralDays(-delta)}` };
+      if (delta === 0) return { key: 'ok', label: 'On track' };
+      if (delta <= CONFIG.alarmDays) return { key: 'late', label: `Delayed by ${pluralDays(delta)}` };
+      return { key: 'critical', label: `Critically late by ${pluralDays(delta)}` };
+    }
+
     const target = item.target || item.date
       || (item === solution ? (solution.officialEnd || solution.spanEnd) : null);
-    const forecast = item.forecast;
     if (!target) return { key: 'none', label: 'No target date' };
-    if (forecast && forecast.getTime() > target.getTime()) {
-      const slip = daysBetween(target, forecast);
-      return { key: 'late', label: `Late by ${slip} day${slip === 1 ? '' : 's'}` };
-    }
-    if (target.getTime() < todayUTC()) return { key: 'past', label: 'Past target date' };
+    if (target.getTime() < todayUTC()) return { key: 'past', label: 'Target date passed' };
     return { key: 'ok', label: 'On track' };
   }
 
@@ -516,17 +570,9 @@
     return { items: sorted, lanes: Math.max(1, lanes.length) };
   }
 
-  function overrunEl(from, to) {
-    const node = el('div', 'bar overrun');
-    node.style.left = `${x(from)}px`;
-    node.style.width = `${Math.max(2, x(to) - x(from))}px`;
-    return node;
-  }
-
   function solutionRow(solution) {
     const row = el('div', 'row solution-row');
     row.dataset.solution = solution.name;
-    row.style.setProperty('--h', solution.hue);
 
     const expanded = state.expanded.has(solution.name);
     const label = el('button', 'label solution-label');
@@ -557,32 +603,18 @@
       return row;
     }
 
-    const officialStart = solution.officialInvalid ? null : solution.officialStart;
-    const officialEnd = solution.officialInvalid ? null : solution.officialEnd;
-    const barStart = officialStart || solution.spanStart;
-    const barEnd = officialEnd || solution.spanEnd;
-    const barLeft = x(barStart);
-    const barWidth = Math.max(3, x(barEnd) - barLeft);
-
-    const overruns = [];
-    if (officialStart && solution.spanStart < officialStart) {
-      const overrun = overrunEl(solution.spanStart, officialStart);
-      overruns.push(overrun);
-      track.appendChild(overrun);
-    }
-    if (officialEnd && solution.spanEnd > officialEnd) {
-      const overrun = overrunEl(officialEnd, solution.spanEnd);
-      overruns.push(overrun);
-      track.appendChild(overrun);
-    }
+    const barLeft = x(solution.spanStart);
+    const barWidth = Math.max(3, x(solution.spanEnd) - barLeft);
+    const status = statusOf(solution, solution);
 
     const bar = el('button', `bar solution-bar${solution.officialInvalid ? ' invalid' : ''}`);
     bar.type = 'button';
     bar.style.left = `${barLeft}px`;
     bar.style.width = `${barWidth}px`;
     bar.title = `${solution.name}: ${fmtDate(solution.spanStart)} – ${fmtDate(solution.spanEnd)}\n`
-      + `${solution.features} features · ${solution.progress}% ${state.isDemo ? 'complete' : 'elapsed'}`;
-    bar.setAttribute('aria-label', `${solution.name}, ${solution.features} features, ${solution.progress} percent complete`);
+      + `${solution.features} features · ${solution.progress}% ${state.isDemo ? 'complete' : 'elapsed'}\n`
+      + status.label;
+    bar.setAttribute('aria-label', `${solution.name}, ${status.label}, ${solution.features} features, ${solution.progress} percent`);
     bar.innerHTML = `
       <span class="bar-progress" style="width:${clamp(solution.progress, 0, 100)}%"></span>
       <span class="bar-text">
@@ -590,6 +622,29 @@
         <span class="pct">${solution.progress}%</span>
       </span>
     `;
+
+    // Green where work ends before the target, yellow where it runs past it,
+    // red only beyond the alarm threshold.
+    const targetMs = !solution.officialInvalid && solution.officialEnd
+      ? solution.officialEnd.getTime() : null;
+    const finishMs = solution.finish ? solution.finish.getTime() : null;
+    const segments = [];
+    if (targetMs && finishMs && finishMs < targetMs) {
+      segments.push({ cls: 'seg-early', from: finishMs, to: targetMs });
+    } else if (targetMs && finishMs && finishMs > targetMs) {
+      const alarmMs = targetMs + CONFIG.alarmDays * MS_DAY;
+      segments.push({ cls: 'seg-late', from: targetMs, to: Math.min(finishMs, alarmMs) });
+      if (finishMs > alarmMs) {
+        segments.push({ cls: 'seg-critical', from: alarmMs, to: finishMs });
+      }
+    }
+    for (const segment of segments) {
+      const node = el('span', `seg ${segment.cls}`);
+      node.style.left = `${x(segment.from) - barLeft}px`;
+      node.style.width = `${Math.max(1, x(segment.to) - x(segment.from))}px`;
+      bar.insertBefore(node, bar.querySelector('.bar-text'));
+    }
+
     bar.addEventListener('click', () => selectItem(solution, solution));
     track.appendChild(bar);
 
@@ -600,12 +655,13 @@
       barTop = 10 + layout.lanes * 14 + 4;
       row.style.height = `${barTop + 38}px`;
       for (const milestone of layout.items) {
-        const button = el('button', `milestone${statusOf(milestone, solution).key === 'late' ? ' late' : ''}`);
+        const milestoneStatus = statusOf(milestone, solution);
+        const button = el('button', `milestone state-${milestone.state || 'upcoming'}`);
         button.type = 'button';
         button.style.left = `${milestone.px}px`;
         button.style.top = `${6 + milestone.lane * 14}px`;
-        button.title = `${milestone.name} · ${fmtDate(milestone.date)}`;
-        button.setAttribute('aria-label', `Milestone ${milestone.name}, ${fmtDate(milestone.date)}`);
+        button.title = `${milestone.name} · ${fmtDate(milestone.date)} · ${milestoneStatus.label}`;
+        button.setAttribute('aria-label', `Milestone ${milestone.name}, ${milestoneStatus.label}, ${fmtDate(milestone.date)}`);
         button.addEventListener('click', (event) => {
           event.stopPropagation();
           selectItem(solution, milestone);
@@ -617,7 +673,6 @@
     }
 
     bar.style.top = `${barTop}px`;
-    for (const overrun of overruns) overrun.style.top = `${barTop}px`;
 
     row.appendChild(track);
     return row;
@@ -625,7 +680,6 @@
 
   function epicRow(solution, epic) {
     const row = el('div', 'row epic-row');
-    row.style.setProperty('--h', solution.hue);
 
     const label = el('button', 'label epic-label');
     label.type = 'button';
@@ -649,7 +703,11 @@
     }
 
     const start = Math.min(epic.start.getTime(), epic.target.getTime());
-    const end = Math.max(epic.start.getTime(), epic.target.getTime());
+    const end = Math.max(
+      epic.start.getTime(),
+      epic.target.getTime(),
+      epic.forecast ? epic.forecast.getTime() : -Infinity,
+    );
     const left = x(start);
     const width = Math.max(3, x(end) - left);
     const status = statusOf(epic, solution);
@@ -660,11 +718,34 @@
     bar.style.width = `${width}px`;
     bar.title = `${epic.name}\n${fmtDate(epic.start)} → ${fmtDate(epic.target)}`
       + `${epic.forecast ? `\nForecast: ${fmtDate(epic.forecast)}` : ''}`
+      + `\n${status.label}`
       + `${epic.note ? `\n${epic.note}` : ''}`;
     bar.setAttribute('aria-label', `${epic.name}, ${status.label}`);
     if (width >= 110) {
       bar.innerHTML = `<span class="bar-label">${esc(epic.name)}</span>`;
     }
+
+    if (epic.forecast && epic.target) {
+      const targetMs = epic.target.getTime();
+      const forecastMs = epic.forecast.getTime();
+      const segments = [];
+      if (forecastMs < targetMs) {
+        segments.push({ cls: 'seg-early', from: forecastMs, to: targetMs });
+      } else if (forecastMs > targetMs) {
+        const alarmMs = targetMs + CONFIG.alarmDays * MS_DAY;
+        segments.push({ cls: 'seg-late', from: targetMs, to: Math.min(forecastMs, alarmMs) });
+        if (forecastMs > alarmMs) {
+          segments.push({ cls: 'seg-critical', from: alarmMs, to: forecastMs });
+        }
+      }
+      for (const segment of segments) {
+        const node = el('span', `seg ${segment.cls}`);
+        node.style.left = `${x(segment.from) - left}px`;
+        node.style.width = `${Math.max(1, x(segment.to) - x(segment.from))}px`;
+        bar.insertBefore(node, bar.firstChild);
+      }
+    }
+
     bar.addEventListener('click', () => selectItem(solution, epic));
     track.appendChild(bar);
 
@@ -673,15 +754,6 @@
       outside.style.left = `${left + width + 6}px`;
       outside.style.top = '12px';
       track.appendChild(outside);
-    }
-
-    if (epic.forecast && epic.forecast > epic.target) {
-      const extension = el('div', 'bar forecast');
-      extension.style.left = `${x(epic.target)}px`;
-      extension.style.width = `${Math.max(2, x(epic.forecast) - x(epic.target))}px`;
-      extension.style.top = '21px';
-      extension.title = `Forecast ${fmtDate(epic.forecast)} (+${daysBetween(epic.target, epic.forecast)}d)`;
-      track.appendChild(extension);
     }
 
     row.appendChild(track);
@@ -715,7 +787,6 @@
     box.innerHTML = '';
     for (const solution of state.solutions) {
       const chip = el('label', 'chip');
-      chip.style.setProperty('--h', solution.hue);
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = !state.hidden.has(solution.name);
@@ -785,9 +856,14 @@
       if (solution.forecast) rows.push(['Forecast', esc(fmtDate(solution.forecast))]);
       rows.push(['Timeline span', esc(`${fmtDate(solution.spanStart)} – ${fmtDate(solution.spanEnd)}`)]);
     } else {
-      rows.push(['Start', esc(fmtDate(start)) + (item.startInferred ? ' <em>(inferred)</em>' : '')]);
-      rows.push(['Target', esc(fmtDate(target))]);
-      if (item.forecast) rows.push(['Forecast', esc(fmtDate(item.forecast))]);
+      if (item.isMilestone) {
+        rows.push(['Target', esc(fmtDate(item.target))]);
+        if (item.forecast) rows.push(['Forecast', esc(fmtDate(item.forecast))]);
+      } else {
+        rows.push(['Start', esc(fmtDate(start)) + (item.startInferred ? ' <em>(inferred)</em>' : '')]);
+        rows.push(['Target', esc(fmtDate(target))]);
+        if (item.forecast) rows.push(['Forecast', esc(fmtDate(item.forecast))]);
+      }
     }
     rows.push(['Status', `<span class="status-pill status-${status.key}">${esc(status.label)}</span>`]);
 

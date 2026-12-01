@@ -77,12 +77,18 @@ shrinks automatically.
 ## Data rules
 
 - **Solution span** = union of the solution's official dates and all its EPIC /
-  milestone dates. The solid bar is the official window; a hatched segment shows
-  where an EPIC pushes the span before or after it.
+  milestone dates. Every solution bar is the same light blue.
+- **Finish** = the latest of the solution's forecast/completion and the last
+  EPIC/milestone date (each row uses its forecast/completion when present,
+  otherwise its target). Milestones count towards the finish.
+- **Ahead of target** (finish before the solution target) paints the unused
+  `finish → target` stretch light green.
+- **Delayed** (finish after the target) paints `target → finish` light yellow;
+  anything past `alarmDays` (30 days) turns red.
 - **Milestones** are attached to the solution (the sheet has no parent-EPIC
-  column) and drawn as diamonds on the solution row.
-- **Forecast** later than target is shown as a red hatched slip extension and the
-  item is marked late.
+  column), placed by target date (forecast/completion when present) and drawn as
+  flags: blue = completed on target, green = finished early, red = behind
+  schedule / overdue / invalid, white = not yet due.
 - **Missing EPIC start** falls back to the solution start and is marked
   "start inferred".
 - **Invalid dates** (target before start, year outside 2024–2032) are excluded
