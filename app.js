@@ -333,10 +333,9 @@
       const workEnds = [];
       for (const epic of solution.epics) {
         if (epic.invalid) continue;
-        const dates = [];
-        if (epic.target) dates.push(epic.target.getTime());
-        if (epic.forecast) dates.push(epic.forecast.getTime());
-        if (dates.length) workEnds.push(Math.max(...dates));
+        // Forecast/completion wins over the target, even when it is earlier.
+        const end = epic.forecast || epic.target;
+        if (end) workEnds.push(end.getTime());
       }
       for (const milestone of solution.milestones) {
         if (milestone.invalid || !milestone.date) continue;
