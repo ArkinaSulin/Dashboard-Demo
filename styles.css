@@ -163,7 +163,9 @@ h1 { font-size: 18px; margin: 0; letter-spacing: -.015em; }
 .swatch-milestone.state-early,
 .milestone.state-early { --pole: #1f7a4d; --flag: #38a169; }
 .swatch-milestone.state-late,
-.milestone.state-late,
+.milestone.state-late { --pole: #8a5a00; --flag: #e0a800; }
+.swatch-milestone.state-critical,
+.milestone.state-critical,
 .swatch-milestone.state-invalid,
 .milestone.state-invalid { --pole: #a32020; --flag: var(--danger); }
 .swatch-milestone.state-upcoming,
@@ -291,7 +293,7 @@ h1 { font-size: 18px; margin: 0; letter-spacing: -.015em; }
   height: 100%;
   padding: 8px 12px;
   border: 0;
-  background: transparent;
+  background: var(--panel);
   text-align: left;
   cursor: pointer;
   color: var(--text);
@@ -312,14 +314,15 @@ h1 { font-size: 18px; margin: 0; letter-spacing: -.015em; }
   height: 100%;
   padding: 4px 12px 4px 34px;
   border: 0;
-  background: transparent;
+  background: var(--panel);
+  overflow: hidden;
   text-align: left;
   cursor: pointer;
   color: var(--text);
 }
 .epic-label:hover { background: var(--panel-2); }
-.epic-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.epic-team { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.epic-name { font-size: 12px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.epic-team { font-size: 10px; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- bars ---------- */
 .bar {
@@ -433,6 +436,47 @@ h1 { font-size: 18px; margin: 0; letter-spacing: -.015em; }
   outline: none;
 }
 
+/* Original target tick + connector for a moved milestone. */
+.milestone-ghost {
+  position: absolute;
+  width: 0;
+  height: 14px;
+  border-left: 1px dashed #94a3b8;
+  transform: translateX(-50%);
+  z-index: 4;
+  cursor: pointer;
+}
+.milestone-link {
+  position: absolute;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--link, #94a3b8);
+  opacity: .9;
+  z-index: 3;
+  cursor: pointer;
+}
+.milestone-link::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translateY(-50%);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+.milestone-link.dir-right::after {
+  right: 0;
+  border-left: 6px solid var(--link, #94a3b8);
+}
+.milestone-link.dir-left::after {
+  left: 0;
+  border-right: 6px solid var(--link, #94a3b8);
+}
+.milestone-link.link-early { --link: #2f855a; }
+.milestone-link.link-late { --link: #b7791f; }
+.milestone-link.link-critical { --link: var(--danger); }
+
 .invalid-chip {
   position: absolute;
   top: 12px;
@@ -529,6 +573,40 @@ h1 { font-size: 18px; margin: 0; letter-spacing: -.015em; }
 .status-none { background: #eef0f4; color: #5b6475; }
 .status-invalid { background: #fdecec; color: #a32020; }
 
+/* ---------- hover tooltip ---------- */
+.tooltip {
+  position: fixed;
+  z-index: 150;
+  width: max-content;
+  max-width: 320px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #1f2937;
+  color: #f8fafc;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, .28);
+  font-size: 11.5px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.tooltip[hidden] { display: none; }
+.tt-kicker { font-size: 9px; text-transform: uppercase; letter-spacing: .08em; color: #94a3b8; }
+.tt-title { margin: 2px 0 5px; font-size: 13px; font-weight: 700; color: #fff; }
+.tt-status { margin-bottom: 7px; }
+.tt-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 0; }
+.tt-grid dt { color: #94a3b8; font-weight: 600; white-space: nowrap; }
+.tt-grid dd { margin: 0; color: #f1f5f9; overflow-wrap: anywhere; }
+.tt-note {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, .14);
+  color: #e2e8f0;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.tt-hint { margin-top: 6px; font-size: 10px; color: #94a3b8; }
+
 .backdrop { position: fixed; inset: 0; background: rgba(16, 24, 40, .28); z-index: 90; }
 
 /* ---------- loading + error ---------- */
@@ -594,6 +672,7 @@ h1 { font-size: 18px; margin: 0; letter-spacing: -.015em; }
   .detail,
   .backdrop,
   .loading,
+  .tooltip,
   .today-flag { display: none !important; }
   .timeline-scroll { overflow: visible; max-height: none; border: 0; box-shadow: none; border-radius: 0; }
   .head { position: static; }

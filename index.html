@@ -37,13 +37,14 @@
       <div class="legend" aria-label="Legend">
         <span><i class="swatch swatch-official"></i>Planned window</span>
         <span><i class="swatch swatch-early"></i>Ahead of target</span>
-        <span><i class="swatch swatch-late"></i>Delayed</span>
-        <span><i class="swatch swatch-critical"></i>Critically late</span>
+        <span><i class="swatch swatch-late"></i>Delayed ≤14d</span>
+        <span><i class="swatch swatch-critical"></i>Critically late &gt;14d</span>
         <span><i class="swatch swatch-progress"></i>Progress</span>
-        <span title="Done (blue) · finished early (green) · behind schedule (red) · not yet due (white)">
+        <span title="Done (blue) · finished early (green) · late ≤14d (amber) · late &gt;14d or overdue (red) · not yet due (white)">
           <i class="swatch swatch-milestone state-done"></i>
           <i class="swatch swatch-milestone state-early"></i>
           <i class="swatch swatch-milestone state-late"></i>
+          <i class="swatch swatch-milestone state-critical"></i>
           <i class="swatch swatch-milestone state-upcoming"></i>
           Milestone
         </span>
@@ -69,6 +70,8 @@
     <div id="detailContent"></div>
   </aside>
   <div class="backdrop" id="backdrop" hidden></div>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 
   <div class="loading" id="loading">
     <div class="spinner" aria-hidden="true"></div>

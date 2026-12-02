@@ -68,9 +68,10 @@ piStart: Date.UTC(2026, 9, 19), // Mon 19 Oct 2026
 piNumber: 29,                   // PI number for the first sprint
 sprintsPerPi: 8,                // sprint labels reset to S1 at each PI
 sprintDays: 14,
+alarmDays: 14,                  // slips beyond this turn red
 ```
 
-Changing those four values re-derives the whole header. The date range is
+Changing those values re-derives the whole header. The date range is
 computed from the workbook and snapped to sprint boundaries, so it grows or
 shrinks automatically.
 
@@ -83,12 +84,17 @@ shrinks automatically.
   otherwise its target). Milestones count towards the finish.
 - **Ahead of target** (finish before the solution target) paints the unused
   `finish → target` stretch light green.
-- **Delayed** (finish after the target) paints `target → finish` light yellow;
-  anything past `alarmDays` (30 days) turns red.
+- **Delayed** (finish after the target) paints `target → finish` amber up to
+  `alarmDays` (14 days, one sprint); anything beyond that turns red.
 - **Milestones** are attached to the solution (the sheet has no parent-EPIC
   column), placed by target date (forecast/completion when present) and drawn as
-  flags: blue = completed on target, green = finished early, red = behind
-  schedule / overdue / invalid, white = not yet due.
+  flags: blue = completed on target, green = finished early, amber = late by up
+  to 14 days, red = late by more than 14 days, overdue with no completion, or
+  invalid, white = not yet due.
+- **Moved milestones** keep a dashed ghost tick at the original target and a
+  connector/arrow to the forecast/completion date.
+- **Hover tooltips** show the target, forecast, movement, status and note;
+  clicking still opens the full detail drawer.
 - **Missing EPIC start** falls back to the solution start and is marked
   "start inferred".
 - **Invalid dates** (target before start, year outside 2024–2032) are excluded

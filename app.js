@@ -19,8 +19,8 @@
     sprintDays: 14,
     minPxPerDay: 1.8,
     maxPxPerDay: 26,
-    // Slips longer than this turn red instead of yellow.
-    alarmDays: 30,
+    // Slips longer than this turn red instead of amber (one sprint).
+    alarmDays: 14,
     // Illustrative numbers for the public demo only.
     demoMeta: {
       'E2E': { features: 12, progress: 68 },
@@ -214,17 +214,23 @@
   }
 
   const pluralDays = (days) => `${days} day${days === 1 ? '' : 's'}`;
+  const dayDiff = (from, to) => Math.round((to.getTime() - from.getTime()) / MS_DAY);
 
   // Milestone state comes from its completion/forecast against its target.
-  // With no completion, a passed target is overdue; a future target is upcoming.
+  // A known late date gets the amber grace window; a passed target with no
+  // completion is overdue and red immediately.
   function milestoneState(item) {
     if (item.invalid) return 'invalid';
     if (item.forecast && item.target) {
-      if (item.forecast < item.target) return 'early';
-      if (item.forecast > item.target) return 'late';
-      return 'done';
+      const delta = dayDiff(item.target, item.forecast);
+      if (delta < 0) return 'early';
+      if (delta === 0) return 'done';
+      return delta <= CONFIG.alarmDays ? 'late' : 'critical';
     }
-    if (item.target) return item.target.getTime() < todayUTC() ? 'late' : 'upcoming';
+    if (item.target) {
+      if (item.target.getTime() < todayUTC()) return 'critical';
+      return 'upcoming';
+    }
     if (item.forecast) return 'done';
     return 'none';
   }
@@ -320,16 +326,20 @@
         if (epic.forecast) ends.push(epic.forecast.getTime());
       }
       for (const milestone of solution.milestones) {
-        if (milestone.invalid || !milestone.date) continue;
-        starts.push(milestone.date.getTime());
-        ends.push(milestone.date.getTime());
+        if (milestone.invalid) continue;
+        // Include both dates so a ghost target stays inside the timeline range.
+        for (const date of [milestone.target, milestone.forecast]) {
+          if (!date) continue;
+          starts.push(date.getTime());
+          ends.push(date.getTime());
+        }
       }
 
       solution.spanStart = starts.length ? new Date(Math.min(...starts)) : null;
       solution.spanEnd = ends.length ? new Date(Math.max(...ends)) : null;
 
       // Last work date across EPICs and milestones: forecast/completion wins,
-      // otherwise the target. This drives the green/yellow tail.
+      // otherwise the target. This drives the green/amber/red tail.
       const workEnds = [];
       for (const epic of solution.epics) {
         if (epic.invalid) continue;
@@ -526,14 +536,43 @@
     }
 
     if (item.isMilestone) {
-      const states = {
-        done: { key: 'done', label: 'Completed' },
-        early: { key: 'ahead', label: 'Finished early' },
-        late: { key: 'critical', label: 'Behind schedule' },
-        upcoming: { key: 'upcoming', label: 'Not yet due' },
-        none: { key: 'none', label: 'No target date' },
-      };
-      return states[item.state] || states.none;
+      const forecast = item.forecast;
+      const target = item.target;
+      switch (item.state) {
+        case 'done':
+          return { key: 'done', label: 'Completed' };
+        case 'early': {
+          const days = target && forecast ? Math.abs(dayDiff(target, forecast)) : null;
+          return {
+            key: 'ahead',
+            label: days != null ? `Finished ${pluralDays(days)} early` : 'Finished early',
+          };
+        }
+        case 'late': {
+          const days = target && forecast ? dayDiff(target, forecast) : null;
+          return {
+            key: 'late',
+            label: days != null ? `Delayed by ${pluralDays(days)}` : 'Delayed',
+          };
+        }
+        case 'critical': {
+          if (target && forecast) {
+            return {
+              key: 'critical',
+              label: `Critically late by ${pluralDays(dayDiff(target, forecast))}`,
+            };
+          }
+          if (target) {
+            const overdue = Math.max(0, Math.round((todayUTC() - target.getTime()) / MS_DAY));
+            return { key: 'critical', label: `Overdue by ${pluralDays(overdue)}` };
+          }
+          return { key: 'critical', label: 'Behind schedule' };
+        }
+        case 'upcoming':
+          return { key: 'upcoming', label: 'Not yet due' };
+        default:
+          return { key: 'none', label: 'No target date' };
+      }
     }
 
     const delta = item === solution ? solution.deltaDays : item.deltaDays;
@@ -549,6 +588,101 @@
     if (!target) return { key: 'none', label: 'No target date' };
     if (target.getTime() < todayUTC()) return { key: 'past', label: 'Target date passed' };
     return { key: 'ok', label: 'On track' };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hover tooltip
+  // ---------------------------------------------------------------------------
+  function movementText(item) {
+    if (item.forecast && item.target) {
+      const days = dayDiff(item.target, item.forecast);
+      if (days === 0) return null;
+      return `${fmtShort(item.target)} → ${fmtShort(item.forecast)}`
+        + ` (${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'})`;
+    }
+    if (item.isMilestone && item.target && item.target.getTime() < todayUTC()) {
+      const days = Math.max(0, Math.round((todayUTC() - item.target.getTime()) / MS_DAY));
+      return `Target passed ${pluralDays(days)} ago · no completion recorded`;
+    }
+    return null;
+  }
+
+  function solutionMovement(solution) {
+    if (solution.deltaDays == null) return null;
+    const days = solution.deltaDays;
+    if (days === 0) return 'On target';
+    return `${fmtShort(solution.officialEnd)} → ${fmtShort(solution.finish)}`
+      + ` (${days > 0 ? '+' : ''}${days} day${Math.abs(days) === 1 ? '' : 's'})`;
+  }
+
+  function tooltipRows(item, solution) {
+    const isSolution = item === solution;
+    const rows = [];
+    if (!isSolution) rows.push(['Solution', esc(solution.name)]);
+    if (item.team) rows.push(['Team', esc(item.team)]);
+    if (item.ref) rows.push(['Ref', esc(item.ref)]);
+    if (isSolution) {
+      rows.push(['Start', esc(fmtDate(solution.officialStart))]);
+      rows.push(['Target', esc(fmtDate(solution.officialEnd))]);
+      if (solution.finish) rows.push(['Finish', esc(fmtDate(solution.finish))]);
+    } else if (item.isMilestone) {
+      rows.push(['Target', esc(fmtDate(item.target))]);
+      if (item.forecast) rows.push(['Forecast', esc(fmtDate(item.forecast))]);
+    } else {
+      rows.push(['Start', esc(fmtDate(item.start)) + (item.startInferred ? ' (inferred)' : '')]);
+      rows.push(['Target', esc(fmtDate(item.target))]);
+      if (item.forecast) rows.push(['Forecast', esc(fmtDate(item.forecast))]);
+    }
+    const moved = isSolution ? solutionMovement(solution) : movementText(item);
+    if (moved) {
+      rows.push([isSolution ? 'Schedule' : 'Moved', esc(moved)]);
+    }
+    return rows;
+  }
+
+  function tooltipHTML(item, solution) {
+    const isSolution = item === solution;
+    const status = statusOf(item, solution);
+    const rows = tooltipRows(item, solution);
+    const note = isSolution ? solution.description : item.note;
+    return `
+      <div class="tt-kicker">${isSolution ? 'Solution' : esc(item.type || 'EPIC')}</div>
+      <div class="tt-title">${esc(item.name)}</div>
+      <div class="tt-status"><span class="status-pill status-${status.key}">${esc(status.label)}</span></div>
+      <dl class="tt-grid">${rows.map(([key, value]) => `<dt>${esc(key)}</dt><dd>${value}</dd>`).join('')}</dl>
+      ${note ? `<div class="tt-note">${esc(note)}</div>` : ''}
+      <div class="tt-hint">Click for full details</div>
+    `;
+  }
+
+  function showTooltip(node, solution, item) {
+    const tip = $('#tooltip');
+    if (!tip) return;
+    tip.innerHTML = tooltipHTML(item, solution);
+    tip.hidden = false;
+    const rect = node.getBoundingClientRect();
+    const box = tip.getBoundingClientRect();
+    let left = rect.left + rect.width / 2 - box.width / 2;
+    left = clamp(left, 8, Math.max(8, window.innerWidth - box.width - 8));
+    let top = rect.top - box.height - 8;
+    if (top < 8) top = rect.bottom + 8;
+    top = clamp(top, 8, Math.max(8, window.innerHeight - box.height - 8));
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+
+  function hideTooltip() {
+    const tip = $('#tooltip');
+    if (tip) tip.hidden = true;
+  }
+
+  function attachTooltip(node, solution, item) {
+    node.removeAttribute('title');
+    node.setAttribute('aria-describedby', 'tooltip');
+    node.addEventListener('mouseenter', () => showTooltip(node, solution, item));
+    node.addEventListener('mouseleave', hideTooltip);
+    node.addEventListener('focus', () => showTooltip(node, solution, item));
+    node.addEventListener('blur', hideTooltip);
   }
 
   function layoutMilestones(milestones) {
@@ -610,10 +744,8 @@
     bar.type = 'button';
     bar.style.left = `${barLeft}px`;
     bar.style.width = `${barWidth}px`;
-    bar.title = `${solution.name}: ${fmtDate(solution.spanStart)} – ${fmtDate(solution.spanEnd)}\n`
-      + `${solution.features} features · ${solution.progress}% ${state.isDemo ? 'complete' : 'elapsed'}\n`
-      + status.label;
     bar.setAttribute('aria-label', `${solution.name}, ${status.label}, ${solution.features} features, ${solution.progress} percent`);
+    attachTooltip(bar, solution, solution);
     bar.innerHTML = `
       <span class="bar-progress" style="width:${clamp(solution.progress, 0, 100)}%"></span>
       <span class="bar-text">
@@ -622,7 +754,7 @@
       </span>
     `;
 
-    // Green where work ends before the target, yellow where it runs past it,
+    // Green where work ends before the target, amber where it runs past it,
     // red only beyond the alarm threshold.
     const targetMs = !solution.officialInvalid && solution.officialEnd
       ? solution.officialEnd.getTime() : null;
@@ -655,12 +787,40 @@
       row.style.height = `${barTop + 38}px`;
       for (const milestone of layout.items) {
         const milestoneStatus = statusOf(milestone, solution);
+        const laneTop = 6 + milestone.lane * 14;
+
+        // A moved milestone gets a ghost tick at the original target and a
+        // connector to the flag at its forecast/completion date.
+        const moved = milestone.forecast && milestone.target
+          && milestone.forecast.getTime() !== milestone.target.getTime();
+        if (moved) {
+          const targetPx = x(milestone.target);
+          const actualPx = milestone.px;
+          const ghost = el('span', 'milestone-ghost');
+          ghost.style.left = `${targetPx}px`;
+          ghost.style.top = `${laneTop}px`;
+          attachTooltip(ghost, solution, milestone);
+          ghost.addEventListener('click', () => selectItem(solution, milestone));
+          track.appendChild(ghost);
+
+          const link = el(
+            'span',
+            `milestone-link link-${milestone.state} ${actualPx >= targetPx ? 'dir-right' : 'dir-left'}`,
+          );
+          link.style.left = `${Math.min(targetPx, actualPx)}px`;
+          link.style.width = `${Math.max(2, Math.abs(actualPx - targetPx))}px`;
+          link.style.top = `${laneTop + 6}px`;
+          attachTooltip(link, solution, milestone);
+          link.addEventListener('click', () => selectItem(solution, milestone));
+          track.appendChild(link);
+        }
+
         const button = el('button', `milestone state-${milestone.state || 'upcoming'}`);
         button.type = 'button';
         button.style.left = `${milestone.px}px`;
-        button.style.top = `${6 + milestone.lane * 14}px`;
-        button.title = `${milestone.name} · ${fmtDate(milestone.date)} · ${milestoneStatus.label}`;
+        button.style.top = `${laneTop}px`;
         button.setAttribute('aria-label', `Milestone ${milestone.name}, ${milestoneStatus.label}, ${fmtDate(milestone.date)}`);
+        attachTooltip(button, solution, milestone);
         button.addEventListener('click', (event) => {
           event.stopPropagation();
           selectItem(solution, milestone);
@@ -682,7 +842,7 @@
 
     const label = el('button', 'label epic-label');
     label.type = 'button';
-    label.title = `${epic.name}${epic.team ? ` · ${epic.team}` : ''}`;
+    attachTooltip(label, solution, epic);
     label.innerHTML = `
       <span class="epic-name">${esc(epic.name)}</span>
       <span class="epic-team">${esc(epic.team || '')}${epic.startInferred ? ' · start inferred' : ''}</span>
@@ -715,11 +875,8 @@
     bar.type = 'button';
     bar.style.left = `${left}px`;
     bar.style.width = `${width}px`;
-    bar.title = `${epic.name}\n${fmtDate(epic.start)} → ${fmtDate(epic.target)}`
-      + `${epic.forecast ? `\nForecast: ${fmtDate(epic.forecast)}` : ''}`
-      + `\n${status.label}`
-      + `${epic.note ? `\n${epic.note}` : ''}`;
     bar.setAttribute('aria-label', `${epic.name}, ${status.label}`);
+    attachTooltip(bar, solution, epic);
     if (width >= 110) {
       bar.innerHTML = `<span class="bar-label">${esc(epic.name)}</span>`;
     }
@@ -760,6 +917,7 @@
   }
 
   function renderBody() {
+    hideTooltip();
     const body = $('#body');
     body.innerHTML = '';
     if (!state.solutions.length) {
@@ -825,6 +983,7 @@
   }
 
   function render() {
+    hideTooltip();
     document.documentElement.style.setProperty('--track-w', `${trackWidthPx()}px`);
     document.documentElement.style.setProperty('--sprint-w', `${CONFIG.sprintDays * state.pxPerDay}px`);
     renderHead();
@@ -837,6 +996,7 @@
   // Detail drawer
   // ---------------------------------------------------------------------------
   function selectItem(solution, item, focus = true) {
+    hideTooltip();
     state.selected = { solution, item };
     const isSolution = item === solution;
     const status = statusOf(item, solution);
@@ -990,12 +1150,18 @@
   $('#detailClose').addEventListener('click', closeDetail);
   $('#backdrop').addEventListener('click', closeDetail);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeDetail();
+    if (event.key === 'Escape') {
+      hideTooltip();
+      closeDetail();
+    }
   });
+  window.addEventListener('scroll', hideTooltip, true);
+  window.addEventListener('blur', hideTooltip);
 
   // Resize: keep fit mode fitted.
   let resizeTimer;
   window.addEventListener('resize', () => {
+    hideTooltip();
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (state.fit) {
